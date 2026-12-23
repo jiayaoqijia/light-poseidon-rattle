@@ -242,7 +242,7 @@ flowchart LR
 | `Poseidon::hash` | The hash that the definition gives, or `InvalidNumberOfInputs` if there aren't `t - 1` inputs. The hasher is the same after |
 | `hash_bytes_be`, `hash_bytes_le` | The errors of the lengths of all inputs first, then of their numbers, then those of `hash`, and otherwise the 32 bytes of the hash, the highest or the lowest first |
 | `Fr::from_u64`, `zero`, `from_be_bytes`, `to_be_bytes` | The number; `from_be_bytes` is `Some` exactly if it is below p |
-| The S-box | x<sup>5</sup> is a permutation of the numbers below p: `y ↦ y^d % p` undoes it, with `5 d = 4 (p - 1) + 1` ([`Permutation.antt`](light_poseidon/proofs/Permutation.antt)) |
+| The S-box | x<sup>5</sup> is a permutation of the numbers below p: `y ↦ y^d % p` undoes it, with `5 d = 4 (p - 1) + 1` ([`Permutation.antt`](light_poseidon/specs/Lemmas/Permutation.antt), which other crates import as `Rattle.light_poseidon.specs.Lemmas.Permutation`) |
 | The tables | Every number is below p, there are `(8 + partial_rounds t) * t` round constants and `t * t` entries of the matrix for each width ([`Tables.antt`](light_poseidon/proofs/Tables.antt)) |
 
 Nothing panics, and every call ends. Inside, each round is proved to give `round t r` of the state that it is given,

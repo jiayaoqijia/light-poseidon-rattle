@@ -21,6 +21,17 @@ pub fn pair(a: Fr, b: Fr) -> Option<Fr>
     }
 }
 
+ghost { from Rattle.light_poseidon.specs use sbox };
+
+/// Whether two numbers have the same fifth power modulo p, the S-box of Poseidon: exactly when they are equal, since
+/// x^5 is a permutation of the numbers below p. The proof cites the library's theorem `sbox-injective`.
+#[total]
+pub fn same_fifth_power(a: u64, b: u64) -> bool
+    ensures { (result ≡ true → sbox a ≡ sbox b) × (sbox a ≡ sbox b → result ≡ true) }
+{
+    a == b
+}
+
 /// Prints bytes as digits.
 #[unconfined]
 fn show(name: &str, bytes: &[u8]) {
@@ -34,6 +45,7 @@ fn show(name: &str, bytes: &[u8]) {
 #[unconfined]
 fn main() {
     let x = pair(Fr::from_u64(1), Fr::from_u64(2)).unwrap();
+    assert!(same_fifth_power(3, 3) && !same_fifth_power(3, 4));
     show("hash of 1 and 2", &x.to_be_bytes());
 
     // The same numbers as 32 bytes each, the highest byte first and then the lowest first

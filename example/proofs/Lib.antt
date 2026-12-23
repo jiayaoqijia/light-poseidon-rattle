@@ -5,3 +5,18 @@ from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+from Prim.Native.Nat use ◌<◌, ◌^◌
+from Rattle.example.crate.needs use same_fifth_power-returns-goal
+from Rattle.light_poseidon.specs use modulus
+from Rattle.light_poseidon.specs.Lemmas.Permutation use sbox-injective
+from std.Path use ◌≡◌
+
+-- Equal fifth powers are equal numbers below p, by the library's theorem.
+pub same_fifth_power-returns {𝓁} : same_fifth_power-returns-goal {𝓁}
+same_fifth_power-returns known =
+    let sa : known.args.a < modulus = omega (known.ranges.a) in
+    let sb : known.args.b < modulus = omega (known.ranges.b) in
+    ( λ e. grind only (e)
+    , λ s. let same : known.args.a ≡ known.args.b = sbox-injective known.args.a known.args.b sa sb s in grind only (same)
+    )

@@ -22,7 +22,7 @@ every element or on the first, and the MDS matrix. The hash is the first element
 
 The contracts are in [`light_poseidon/src/lib.rt`](light_poseidon/src/lib.rt).
 
-**x<sup>5</sup> is a permutation of the field**, in [`Permutation.antt`](light_poseidon/proofs/Permutation.antt):
+**x<sup>5</sup> is a permutation of the field**, in [`Permutation.antt`](light_poseidon/specs/Lemmas/Permutation.antt):
 `y ↦ y^d % p` undoes it, with `5 d = 4 (p - 1) + 1`, so no two numbers below p have the same fifth power and every
 number below p is one. The proof uses Fermat's little theorem and that p is prime, both proved in `field`.
 
