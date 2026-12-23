@@ -78,8 +78,8 @@ In a contract, a `Poseidon` is the pair `(width, tag)`, an `Fr` is its number, b
 After `let r = hasher.hash(&inputs)`, the goal's facts have the `ensures` of the call, as `.dev` prints them, and the
 hasher is the same after by the clause `same`. The functions have no `requires`.
 
-`Rattle.light_poseidon.crate.proofs.Permutation` has `sbox-injective` and `sbox-onto`: x<sup>5</sup> is a permutation
-of the numbers below p.
+`Rattle.light_poseidon.specs.Lemmas.Permutation` has `sbox-injective` and `sbox-onto`, for any crate to import:
+x<sup>5</sup> is a permutation of the numbers below p. `same_fifth_power` in [`example`](../../example) cites the first.
 
 Don't let the proof checker unfold `poseidon` or `permutation` for unknown numbers: it is hundreds of rounds. Treat
 `poseidon t tag inputs` as a value, and compare it with `cc` or `grind only` and just the facts that it needs. For known

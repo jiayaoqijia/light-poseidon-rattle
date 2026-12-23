@@ -4,7 +4,6 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Rounds
 pub mod Bytes
 pub mod Tables
-pub mod Permutation
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto

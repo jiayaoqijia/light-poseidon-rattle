@@ -2,3 +2,6 @@
 -- SPDX-License-Identifier: GPL-3.0-only
 
 -- Lemmas for the proofs, and checks of the parameters by computation.
+
+-- x^5 is a permutation of the numbers below p: `sbox-injective`, `sbox-onto`, `sbox-undone`.
+pub mod Permutation
