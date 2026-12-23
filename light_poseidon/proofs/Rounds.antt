@@ -1,0 +1,135 @@
+-- Copyright 2026 The light-poseidon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas about the spec's lists and rounds, for the answers in Lib.antt.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from Rattle.field.specs use IsModulus, plus, times, value
+from Rattle.light_poseidon.specs use
+    AllBelow, ark, arks, is_full, matrices, mds, modulus, numbers4, prepared, sbox, tabulate, total
+from native.List use drop, elements, get_elem?, get_elem?-eq-get_or, get_or, get_or-map_of_lt, length, lengths
+from native.Nat use add-mod-mod, mod-add-mod, mod-mul-mod, mul-mod-mod, pow-succ'
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from RattleGenerated.Prelude use Some as some, inl, inr, ◌⊎◌
+from std.Bool use Bool, cond, false, true, ◌||◌
+from native.Bool use eqb
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub map-snoc {ℓ κ} : {A : Type ℓ} {B : Type κ} (f : A → B) (xs : List A) (x : A) → map f (xs ++ [ x ]) ≡ map f xs ++ [ f x ]
+map-snoc f [] x = refl
+map-snoc f (y ∷ ys) x = ap (λ r. f y ∷ r) (map-snoc f ys x)
+
+-- Four limbs from where the loop stands, as one number, and the rest after them
+pub numbers4-drop : (xs : List ℕ) (k a b c d : ℕ)
+    → get_elem? xs k ≡ some a → get_elem? xs (k + 1) ≡ some b → get_elem? xs (k + 2) ≡ some c
+    → get_elem? xs (k + 3) ≡ some d
+    → numbers4 (drop k xs) ≡ (a + 2 ^ 64 * b + 2 ^ 128 * c + 2 ^ 192 * d) ∷ numbers4 (drop (k + 4) xs)
+numbers4-drop xs k a b c d ha hb hc hd =
+    let one : k + 1 + 1 ≡ k + 2 = omega in
+    let two : k + 2 + 1 ≡ k + 3 = omega in
+    let three : k + 3 + 1 ≡ k + 4 = omega in
+    let t4 : drop (k + 3) xs ≡ d ∷ drop (k + 4) xs =
+      drop_next xs (k + 3) hd ∙ ap (λ n. d ∷ drop n xs) three in
+    let t3 : drop (k + 2) xs ≡ c ∷ d ∷ drop (k + 4) xs =
+      drop_next xs (k + 2) hc ∙ ap (λ n. c ∷ drop n xs) two ∙ ap (λ r. c ∷ r) t4 in
+    let t2 : drop (k + 1) xs ≡ b ∷ c ∷ d ∷ drop (k + 4) xs =
+      drop_next xs (k + 1) hb ∙ ap (λ n. b ∷ drop n xs) one ∙ ap (λ r. b ∷ r) t3 in
+    let s : drop k xs ≡ a ∷ b ∷ c ∷ d ∷ drop (k + 4) xs = drop_next xs k ha ∙ ap (λ r. a ∷ r) t2 in
+    ap numbers4 s
+
+-- The spec's list of n, and a number in it
+pub length-tabulate : (n : ℕ) (f : ℕ → ℕ) → length (tabulate n f) ≡ n
+length-tabulate zero f = refl
+length-tabulate (suc n) f = grind (lengths, length-tabulate n f)
+
+pub get_or-tabulate : (n : ℕ) (f : ℕ → ℕ) (j : ℕ) → j < n → get_or (tabulate n f) j 0 ≡ f j
+get_or-tabulate zero f j h = absurd omega
+get_or-tabulate (suc n) f j h =
+    let cases : (j < n) ⊎ (j ≡ n) = omega in
+    elim cases [
+      inl lt ↦ grind (elements, lengths, length-tabulate n f, get_or-tabulate n f j lt)
+    | inr eq ↦ grind (elements, lengths, length-tabulate n f)
+    ]
+
+-- A push keeps every number below p.
+pub below-snoc : (p : ℕ) (xs : List ℕ) (x : ℕ) → AllBelow p xs → x < p → AllBelow p (xs ++ [ x ])
+below-snoc p xs x all small i h =
+    let cases : (i < length xs) ⊎ (i ≡ length xs) = grind (lengths) in
+    elim cases [ inl lt ↦ grind (elements, all i lt) | inr eq ↦ grind (elements) ]
+
+pub below-nil : (p : ℕ) → AllBelow p []
+below-nil p i h = absurd omega
+
+-- An element read from a list whose numbers are all below p
+pub below-at : (p : ℕ) (xs : List ℕ) (i x : ℕ) → AllBelow p xs → get_elem? xs i ≡ some x → x < p
+below-at p xs i x all found =
+    let lt = at_bound xs i found in
+    grind only (all i lt, get_elem?-eq-get_or xs 0 lt, found)
+
+-- What a read gives in the spec's view
+pub value-at : (p : ℕ) (xs : List ℕ) (i x : ℕ) → get_elem? xs i ≡ some x → get_or (map (value p) xs) i 0 ≡ value p x
+value-at p xs i x found =
+    let lt = at_bound xs i found in
+    get_or-map_of_lt xs x 0 i (value p) lt ∙ ap (value p) (grind only (get_elem?-eq-get_or xs x lt, found))
+
+-- Three products give x^5.
+pub fifth : (p v : ℕ) → times p (times p (times p v v) (times p v v)) v ≡ v ^ 5 % p
+unfolding times
+fifth p v =
+    let inner : (v * v % p) * (v * v % p) % p ≡ v * v * (v * v) % p =
+      mul-mod-mod (v * v % p) (v * v) p ∙ mod-mul-mod (v * v) (v * v) p in
+    let power : v * v * (v * v) * v ≡ v ^ 5 =
+      grind only (pow-succ' v 4, pow-succ' v 3, pow-succ' v 2, pow-succ' v 1, pow-succ' v 0) in
+    ap (λ a. a * v % p) inner ∙ mod-mul-mod (v * v * (v * v)) v p ∙ ap (λ a. a % p) power
+
+-- Fewer than four limbs make no number.
+pub numbers4-short : (xs : List ℕ) → length xs < 4 → numbers4 xs ≡ []
+numbers4-short [] h = refl
+numbers4-short (a ∷ []) h = refl
+numbers4-short (a ∷ b ∷ []) h = refl
+numbers4-short (a ∷ b ∷ c ∷ []) h = refl
+numbers4-short (a ∷ b ∷ c ∷ d ∷ r) h = absurd (grind only (h, lengths))
+
+-- One arm of the tables' `match`: the table that it loads is the spec's for its width.
+pub ark-arm : (p w t : ℕ) (r tbl : List ℕ) → w ≡ t → map (value p) r ≡ map (λ x. x % p) (numbers4 tbl)
+    → tbl ≡ get_or arks (t - 2) [] → map (value p) r ≡ map (λ x. x % p) (ark w)
+ark-arm p w t r tbl wt e te = e ∙ ap (λ l. map (λ x. x % p) (numbers4 l)) te ∙ ap (λ v. map (λ x. x % p) (ark v)) (sym wt)
+
+pub mds-arm : (p w t : ℕ) (r tbl : List ℕ) → w ≡ t → map (value p) r ≡ map (λ x. x % p) (numbers4 tbl)
+    → tbl ≡ get_or matrices (t - 2) [] → map (value p) r ≡ map (λ x. x % p) (mds w)
+mds-arm p w t r tbl wt e te = e ∙ ap (λ l. map (λ x. x % p) (numbers4 l)) te ∙ ap (λ v. map (λ x. x % p) (mds v)) (sym wt)
+
+-- A push onto a list that is the spec's list of i
+pub push-step : (p : ℕ) (pre : List ℕ) (x i : ℕ) (f : ℕ → ℕ)
+    → map (value p) pre ≡ tabulate i f → value p x ≡ f i → map (value p) (pre ++ [ x ]) ≡ tabulate (i + 1) f
+push-step p pre x i f e v =
+    let next : suc i ≡ i + 1 = omega in
+    map-snoc (value p) pre x ∙ ap₂ (λ a b. a ++ [ b ]) e v ∙ ap (λ n. tabulate n f) next
+
+-- Element i after the round constants and the S-box, from the numbers that the code read
+pub prepared-is : (t r i : ℕ) (s : List ℕ) (a c : ℕ)
+    → get_or s i 0 ≡ a → get_or (ark t) (r * t + i) 0 ≡ c
+    → prepared t r s i ≡ cond (is_full t r || eqb i 0) (sbox (plus modulus a c)) (plus modulus a c)
+prepared-is t r i s a c ea ec =
+    ap₂ (λ u v. cond (is_full t r || eqb i 0) (sbox (plus modulus u v)) (plus modulus u v)) ea ec
+
+-- One more term of a row's sum
+pub sum-step : (p j : ℕ) (f : ℕ → ℕ) (sv m x : ℕ)
+    → sv ≡ total j f % p → f j ≡ m * x → plus p sv (times p m x) ≡ total (j + 1) f % p
+unfolding plus times
+sum-step p j f sv m x e fj =
+    let next : suc j ≡ j + 1 = omega in
+    ap (λ a. (a + m * x % p) % p) e ∙ mod-add-mod (total j f) p (m * x % p) ∙ add-mod-mod (total j f) (m * x) p
+    ∙ ap (λ b. (total j f + b) % p) (sym fj) ∙ ap (λ n. total n f % p) next
+
+pub cond-on : (b : Bool) (x y : ℕ) → b ≡ true → cond b x y ≡ x
+cond-on true x y e = refl
+cond-on false x y e = absurd (grind only e)
+
+pub cond-off : (b : Bool) (x y : ℕ) → b ≡ false → cond b x y ≡ y
+cond-off false x y e = refl
+cond-off true x y e = absurd (grind only e)
+
+pub modulus-odd : IsModulus modulus
+modulus-odd = (omega, refl)

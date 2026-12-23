@@ -1,0 +1,12 @@
+{
+  "name": "light-poseidon-rattle",
+  "version": "0.1.0",
+  "description": "Use light-poseidon-rattle, the proved Poseidon hash over BN254 with Circom's parameters, for Rattle: hash and hash_bytes for 1 to 12 inputs. For research only.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/light-poseidon-rattle",
+  "repository": "https://github.com/jiayaoqijia/light-poseidon-rattle"
+}

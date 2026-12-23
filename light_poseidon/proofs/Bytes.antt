@@ -1,0 +1,112 @@
+-- Copyright 2026 The light-poseidon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas for the bytes: the inputs' lengths and numbers, and reading and writing the lowest byte first.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_same, drop_next, take_next
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.light_poseidon.specs use attach, lengths as input_lengths, modulus, numbers
+from Rattle.light_poseidon.types use EmptyInput, InputLargerThanModulus, InvalidInputLength, PoseidonError
+from RattleGenerated.Prelude use Err, Ok, Result, Some as some, inl, inr, ◌⊎◌
+from native.Bool use eqb, ltb
+from native.List use drop, get_elem?, length, length-map, length-set, lengths, map-drop, set, take, take-set_of_le
+from native.Nat use mod-eq_of_lt, pow-le-pow_right, pow-succ'
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The rest of a mapped list, from where the loop stands
+pub drop-map-next : {A : Type 0} (f : A → List ℕ) (xs : List A) (k : ℕ) (x : A)
+    → get_elem? xs k ≡ some x → drop k (map f xs) ≡ f x ∷ drop (k + 1) (map f xs)
+drop-map-next f xs k x found = sym (map-drop f k xs) ∙ ap (map f) (drop_next xs k found) ∙ ap (λ r. f x ∷ r) (map-drop f (k + 1) xs)
+
+-- ---- Lengths
+
+pub lengths-empty : (x : List ℕ) (rest : List (List ℕ)) → length x ≡ 0 → input_lengths (x ∷ rest) ≡ Err EmptyInput
+lengths-empty x rest e = rw e refl
+
+pub lengths-right : (x : List ℕ) (rest : List (List ℕ)) → length x ≡ 32 → input_lengths (x ∷ rest) ≡ input_lengths rest
+lengths-right x rest e = rw e refl
+
+pub lengths-wrong : (x : List ℕ) (rest : List (List ℕ)) → ¬ (length x ≡ 0) → ¬ (length x ≡ 32)
+    → input_lengths (x ∷ rest) ≡ Err (InvalidInputLength (length x) 32)
+lengths-wrong x rest z w = go (eqb (length x) 0) refl (eqb (length x) 32) refl
+  where
+    go : (a : Bool) → eqb (length x) 0 ≡ a → (b : Bool) → eqb (length x) 32 ≡ b
+        → input_lengths (x ∷ rest) ≡ Err (InvalidInputLength (length x) 32)
+    go true ea _ _ = absurd (z (grind only ea))
+    go false ea true eb = absurd (w (grind only eb))
+    go false ea false eb = rw (ea, eb) refl
+
+pub lengths-ok-cons : (x : List ℕ) (rest : List (List ℕ)) → input_lengths (x ∷ rest) ≡ Ok []
+    → (length x ≡ 32) × (input_lengths rest ≡ Ok [])
+lengths-ok-cons x rest ok = go (eqb (length x) 0) refl (eqb (length x) 32) refl
+  where
+    go : (a : Bool) → eqb (length x) 0 ≡ a → (b : Bool) → eqb (length x) 32 ≡ b
+        → (length x ≡ 32) × (input_lengths rest ≡ Ok [])
+    go true ea _ _ = absurd (grind only (rw ea at ok))
+    go false ea false eb = absurd (grind only (rw (ea, eb) at ok))
+    go false ea true eb = (grind only eb, rw (ea, eb) at ok)
+
+-- ---- Numbers
+
+pub attach-nil : (r : Result (List ℕ) PoseidonError) → attach [] r ≡ r
+attach-nil (Ok ns) = refl
+attach-nil (Err e) = refl
+
+pub attach-done : (vs : List ℕ) → attach vs (Ok []) ≡ Ok vs
+attach-done vs = ap Ok (append-nil vs)
+
+pub numbers-step : (read : List ℕ → ℕ) (vs : List ℕ) (x : List ℕ) (rest : List (List ℕ))
+    → ltb (read x) modulus ≡ true
+    → attach vs (numbers read (x ∷ rest)) ≡ attach (vs ++ [ read x ]) (numbers read rest)
+numbers-step read vs x rest on = rw on (go (numbers read rest))
+  where
+    go : (r : Result (List ℕ) PoseidonError)
+        → attach vs (elim r [ Ok ns ↦ Ok (read x ∷ ns) | Err e ↦ Err e ]) ≡ attach (vs ++ [ read x ]) r
+    go (Ok ns) = ap Ok (sym (append_assoc vs [ read x ] ns))
+    go (Err e) = refl
+
+pub numbers-fail : (read : List ℕ → ℕ) (vs : List ℕ) (x : List ℕ) (rest : List (List ℕ))
+    → ltb (read x) modulus ≡ false → attach vs (numbers read (x ∷ rest)) ≡ Err InputLargerThanModulus
+numbers-fail read vs x rest off = rw off refl
+
+-- ---- The lowest byte first
+
+-- One more byte, from the top down: n * 256 + b, which stays below 2^256
+pub horner : (xs : List ℕ) (i n b : ℕ) → 0 < i → i ≤ 32 → get_elem? xs (i - 1) ≡ some b → b < 256
+    → n ≡ of_little_endian (drop i xs) → n < 256 ^ (32 - i)
+    → ((n * 2 ^ 8 % 2 ^ 256 + b) % 2 ^ 256 ≡ of_little_endian (drop (i - 1) xs))
+      × ((n * 2 ^ 8 % 2 ^ 256 + b) % 2 ^ 256 < 256 ^ (32 - (i - 1)))
+horner xs i n b pos up found byte e small =
+    let k = 32 - i in
+    let power : 256 ^ suc k ≡ 256 * 256 ^ k = pow-succ' 256 k in
+    let step : n * 256 + b < 256 ^ suc k = omega only (power, small, byte) in
+    let top : 256 ^ suc k ≤ 256 ^ 32 = pow-le-pow_right {n = 256} omega {i = suc k} {j = 32} omega in
+    let all : 256 ^ 32 ≡ 2 ^ 256 = refl in
+    let fits : n * 256 + b < 2 ^ 256 = omega only (step, top, all) in
+    let low : n * 2 ^ 8 % 2 ^ 256 ≡ n * 256 = mod-eq_of_lt (omega only fits) in
+    let sum : (n * 2 ^ 8 % 2 ^ 256 + b) % 2 ^ 256 ≡ n * 256 + b = ap (λ a. (a + b) % 2 ^ 256) low ∙ mod-eq_of_lt fits in
+    let back : i - 1 + 1 ≡ i = omega in
+    let rest : drop (i - 1) xs ≡ b ∷ drop i xs = drop_next xs (i - 1) found ∙ ap (λ m. b ∷ drop m xs) back in
+    let exp : 32 - (i - 1) ≡ suc k = omega in
+    ( sum ∙ omega only (e) ∙ sym (ap of_little_endian rest) ∙ refl
+    , rw (sum, exp) step )
+
+-- One byte out, the lowest first
+pub unload : (out : List ℕ) (i x v : ℕ) → i < 32 → length out ≡ 32 → v ≡ x % 256
+    → take (i + 1) (set out i v) ++ little_endian (32 - (i + 1)) (x / 2 ^ 8) ≡ take i out ++ little_endian (32 - i) x
+unload out i x v lt len e =
+    let inside : i < length (set out i v) = grind only (lengths, len, lt) in
+    let first : take (i + 1) (set out i v) ≡ take i out ++ [ v ] =
+      take_next (set out i v) i (at_set_same out i v (omega only (len, lt))) ∙ ap (λ l. l ++ [ v ]) (take-set_of_le i out i v omega) in
+    let count : 32 - i ≡ suc (32 - (i + 1)) = omega in
+    let split : little_endian (32 - i) x ≡ v ∷ little_endian (32 - (i + 1)) (x / 256) =
+      ap (λ c. little_endian c x) count ∙ ap (λ a. a ∷ little_endian (32 - (i + 1)) (x / 256)) (sym e) in
+    ap (λ l. l ++ little_endian (32 - (i + 1)) (x / 2 ^ 8)) first ∙ append_assoc (take i out) [ v ] _ ∙ ap (λ l. take i out ++ l) (sym split)
+
+pub drop-all {ℓ} : {A : Type ℓ} (xs : List A) (k : ℕ) → length xs ≤ k → drop k xs ≡ []
+drop-all [] k h = grind (lengths)
+drop-all (x ∷ xs) zero h = absurd (grind only (lengths, h))
+drop-all (x ∷ xs) (suc k) h = drop-all xs k (grind only (lengths, h))

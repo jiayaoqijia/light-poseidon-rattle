@@ -1,0 +1,70 @@
+-- Copyright 2026 The light-poseidon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The S-box x ↦ x^5 is a permutation of the field: 5 doesn't divide p - 1, and y ↦ y^d undoes it, with
+-- 5 * d = 4 * (p - 1) + 1. The proof uses Fermat's little theorem and that p is prime, both proved in `field`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.field.specs.Lemmas.Fermat use little
+from Rattle.field.specs.Lemmas.Pocklington use same-pow
+from Rattle.field.specs.Lemmas.Primes use prime-bn254-n
+from Rattle.light_poseidon.specs use modulus, sbox
+from native.Nat use mod-eq_of_lt, mod-mod, mod-mul-mod, mul-suc, pow-add, pow-suc, pow-zero
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The inverse of 5 modulo p - 1
+abbrev pub sbox_inverse : ℕ
+sbox_inverse = 17510594297471420177797124596205820070838691520332827474958563349260646796493
+
+pub pow-mul : (a b c : ℕ) → (a ^ b) ^ c ≡ a ^ (b * c)
+pow-mul a b zero = pow-zero (a ^ b) ∙ sym (ap (λ e. a ^ e) (omega only) ∙ pow-zero a)
+pow-mul a b (suc c) =
+    pow-suc (a ^ b) c ∙ ap (λ t. t * a ^ b) (pow-mul a b c) ∙ sym (pow-add a (b * c) b) ∙ ap (λ e. a ^ e) (sym (mul-suc b c))
+
+once : (x : ℕ) → 1 * x ≡ x
+once x = omega
+
+-- x^(5 d) is x again, modulo p.
+pub fifth-root : (x : ℕ) → x < modulus → x ^ (5 * sbox_inverse) % modulus ≡ x
+fifth-root x small =
+    let exponent : 5 * sbox_inverse ≡ (modulus - 1) * 4 + 1 = refl in
+    let cases : (x ≡ 0) ⊎ (0 < x) = omega in
+    elim cases [
+      inl zero_x ↦
+        let positive_e : 5 * sbox_inverse ≡ suc (5 * sbox_inverse - 1) = omega only in
+        let nothing : 0 ^ (5 * sbox_inverse - 1) * 0 ≡ 0 = omega only in
+        ap (λ y. y ^ (5 * sbox_inverse) % modulus) zero_x ∙ ap (λ e. 0 ^ e % modulus) positive_e
+        ∙ ap (λ y. y % modulus) (pow-suc 0 (5 * sbox_inverse - 1) ∙ nothing) ∙ sym zero_x
+    | inr positive ↦
+        let same : x % modulus ≡ x = mod-eq_of_lt small in
+        let not_zero : x % modulus ≢ 0 = λ z. absurd (omega only (z, same, positive)) in
+        let one : x ^ (modulus - 1) % modulus ≡ 1 = little modulus x prime-bn254-n not_zero in
+        let four : (x ^ (modulus - 1)) ^ 4 % modulus ≡ 1 =
+          sym (same-pow modulus (x ^ (modulus - 1) % modulus) (x ^ (modulus - 1)) 4 (mod-mod (x ^ (modulus - 1)) modulus))
+          ∙ ap (λ y. y ^ 4 % modulus) one in
+        let split : x ^ ((modulus - 1) * 4 + 1) ≡ (x ^ (modulus - 1)) ^ 4 * x =
+          pow-add x ((modulus - 1) * 4) 1 ∙ ap (λ t. t * x ^ 1) (sym (pow-mul x (modulus - 1) 4))
+          ∙ ap (λ t. (x ^ (modulus - 1)) ^ 4 * t) (pow-suc x 0 ∙ ap (λ t. t * x) (pow-zero x) ∙ omega only) in
+        ap (λ e. x ^ e % modulus) exponent ∙ ap (λ y. y % modulus) split
+        ∙ sym (mod-mul-mod ((x ^ (modulus - 1)) ^ 4) x modulus) ∙ ap (λ y. y * x % modulus) four
+        ∙ ap (λ y. y % modulus) (once x) ∙ same
+    ]
+
+-- y ↦ y^d % p undoes the S-box.
+pub sbox-undone : (x : ℕ) → x < modulus → sbox x ^ sbox_inverse % modulus ≡ x
+sbox-undone x small =
+    same-pow modulus (x ^ 5 % modulus) (x ^ 5) sbox_inverse (mod-mod (x ^ 5) modulus)
+    ∙ ap (λ y. y % modulus) (pow-mul x 5 sbox_inverse) ∙ fifth-root x small
+
+-- Every number below p is the S-box of one.
+pub sbox-onto : (y : ℕ) → y < modulus → sbox (y ^ sbox_inverse % modulus) ≡ y
+sbox-onto y small =
+    let turn : sbox_inverse * 5 ≡ 5 * sbox_inverse = omega only in
+    same-pow modulus (y ^ sbox_inverse % modulus) (y ^ sbox_inverse) 5 (mod-mod (y ^ sbox_inverse) modulus)
+    ∙ ap (λ z. z % modulus) (pow-mul y sbox_inverse 5 ∙ ap (λ e. y ^ e) turn) ∙ fifth-root y small
+
+-- And no two numbers below p have the same.
+pub sbox-injective : (x y : ℕ) → x < modulus → y < modulus → sbox x ≡ sbox y → x ≡ y
+sbox-injective x y sx sy same =
+    sym (sbox-undone x sx) ∙ ap (λ z. z ^ sbox_inverse % modulus) same ∙ sbox-undone y sy

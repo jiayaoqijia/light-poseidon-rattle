@@ -1,0 +1,392 @@
+// Copyright 2026 The light-poseidon-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The Poseidon hash over the scalar field of BN254, with the parameters of Circom, as in the Rust crate
+//! `light-poseidon` 0.5.
+//!
+//! A clause sees an `Fr` as the number below the prime that it is, a `Poseidon` as its width and its domain tag, and
+//! each function's result as `specs/Lib.antt` defines it from the paper. No branch, early end or memory address
+//! depends on the inputs of a hash: only on their number and their lengths, and on whether they are valid.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod constants;
+
+use field::{Field, Limbs};
+use std::marker::Model;
+use word::U256;
+
+ghost { from Rattle.field.specs use value };
+ghost { from Rattle.core.specs.Numbers.Bits use big_endian, little_endian, of_big_endian, of_little_endian };
+ghost { from std.List use map };
+ghost { from RattleIntegers.Integer use pos };
+
+/// The length in bytes of a hash, and of an input of `hash_bytes_be` and `hash_bytes_le`
+pub const HASH_LEN: usize = 32;
+
+/// The largest width, for 12 inputs
+pub const MAX_X5_LEN: usize = 13;
+
+/// What went wrong. The variants and their fields are the crate's, but for `BytesToPrimeFieldElement`, which it never
+/// gives either.
+#[derive(Clone, Copy, Drop, Debug, PartialEq, Eq)]
+pub enum PoseidonError {
+    InvalidNumberOfInputs { inputs: usize, max_limit: usize, width: usize },
+    EmptyInput,
+    InvalidInputLength { len: usize, modulus_bytes_len: usize },
+    InputLargerThanModulus,
+    VecToArray,
+    U64Tou8,
+    BytesToBigInt,
+    InvalidWidthCircom { width: usize, max_limit: usize },
+}
+
+/// An element of the scalar field of BN254: a number below the prime
+#[derive(Clone, Copy)]
+pub struct Fr {
+    n: U256,
+    ghost below: { n < specs.modulus },
+}
+
+impl Model for Fr {
+    ghost Value = { ℕ };
+    ghost Fr = { λ n. n };
+}
+
+/// The prime, in four limbs
+#[inline]
+fn modulus() -> U256
+    ensures { result ≡ specs.modulus }
+{
+    U256::new(4891460686036598785, 2896914383306846353, 13281191951274694749, 3486998266802970665)
+}
+
+/// The field of the hash, with the constants that Montgomery's multiplication needs
+fn bn254() -> Field
+    ensures { result ≡ specs.modulus }
+{
+    Field::new(modulus())
+}
+
+impl Fr {
+    /// The number `n`
+    pub fn from_u64(n: u64) -> Fr
+        ensures { result ≡ n }
+    {
+        Fr { n: U256::from_u64(n) }
+    }
+
+    /// 0
+    pub fn zero() -> Fr
+        ensures { result ≡ 0 }
+    {
+        Fr { n: U256::from_u64(0) }
+    }
+
+    /// The number that 32 bytes spell, the highest first, if it is below the prime
+    pub fn from_be_bytes(bytes: &[u8; 32]) -> Option<Fr>
+        ensures { result ≡ cond (ltb (of_big_endian bytes.now) specs.modulus) (Some (of_big_endian bytes.now)) None }
+    {
+        let n = U256::read(bytes, 0);
+        if n.is_below(modulus()) { Some(Fr { n }) } else { None }
+    }
+
+    /// The 32 bytes of the number, the highest first
+    pub fn to_be_bytes(&self) -> [u8; 32]
+        ensures { result ≡ big_endian 32 self.now }
+    {
+        self.n.to_be_bytes()
+    }
+
+    #[inline]
+    fn form(self, field: &Field) -> Limbs
+        requires { field.now ≡ specs.modulus }
+        ensures { value field.now result ≡ self }
+        ensures below { result < field.now }
+    {
+        field.element(self.n)
+    }
+}
+
+/// The Montgomery forms of a table's numbers, four limbs to each
+fn load(field: &Field, table: &[u64]) -> Vec<Limbs>
+    requires { field.now ≡ specs.modulus }
+    ensures { map (value field.now) result ≡ map (λ x. x % field.now) (specs.numbers4 table.now) }
+    ensures below { specs.AllBelow field.now result }
+{
+    let mut forms: Vec<Limbs> = Vec::new();
+    let mut k: usize = 0;
+    'limbs: while k + 4 <= table.len() {
+        forms.push(field.element(U256::new(table[k], table[k + 1], table[k + 2], table[k + 3])));
+        k += 4;
+    }
+    forms
+}
+
+/// The round constants of a width, from 2 to 13
+fn round_constants(field: &Field, width: usize) -> Vec<Limbs>
+    requires { field.now ≡ specs.modulus }
+    requires { 2 ≤ width × width ≤ 13 }
+    ensures { map (value field.now) result ≡ map (λ x. x % field.now) (specs.ark width) }
+    ensures below { specs.AllBelow field.now result }
+{
+    match width {
+        2 => load(field, &constants::ARK_2),
+        3 => load(field, &constants::ARK_3),
+        4 => load(field, &constants::ARK_4),
+        5 => load(field, &constants::ARK_5),
+        6 => load(field, &constants::ARK_6),
+        7 => load(field, &constants::ARK_7),
+        8 => load(field, &constants::ARK_8),
+        9 => load(field, &constants::ARK_9),
+        10 => load(field, &constants::ARK_10),
+        11 => load(field, &constants::ARK_11),
+        12 => load(field, &constants::ARK_12),
+        13 => load(field, &constants::ARK_13),
+        _ => Vec::new(),
+    }
+}
+
+/// The MDS matrix of a width, from 2 to 13
+fn matrix(field: &Field, width: usize) -> Vec<Limbs>
+    requires { field.now ≡ specs.modulus }
+    requires { 2 ≤ width × width ≤ 13 }
+    ensures { map (value field.now) result ≡ map (λ x. x % field.now) (specs.mds width) }
+    ensures below { specs.AllBelow field.now result }
+{
+    match width {
+        2 => load(field, &constants::MDS_2),
+        3 => load(field, &constants::MDS_3),
+        4 => load(field, &constants::MDS_4),
+        5 => load(field, &constants::MDS_5),
+        6 => load(field, &constants::MDS_6),
+        7 => load(field, &constants::MDS_7),
+        8 => load(field, &constants::MDS_8),
+        9 => load(field, &constants::MDS_9),
+        10 => load(field, &constants::MDS_10),
+        11 => load(field, &constants::MDS_11),
+        12 => load(field, &constants::MDS_12),
+        13 => load(field, &constants::MDS_13),
+        _ => Vec::new(),
+    }
+}
+
+/// x^5, by three products
+#[inline]
+fn sbox(field: &Field, x: Limbs) -> Limbs
+    requires { x < field.now }
+    ensures { value field.now result ≡ value field.now x ^ 5 % field.now }
+    ensures below { result < field.now }
+{
+    let x2 = field.square(x);
+    let x4 = field.square(x2);
+    field.mul(x4, x)
+}
+
+/// A Poseidon hasher, with its round constants and MDS matrix in Montgomery's form
+#[derive(Drop)]
+pub struct Poseidon {
+    field: Field,
+    width: usize,
+    partial: usize,
+    ark: Vec<Limbs>,
+    mds: Vec<Limbs>,
+    domain_tag: Fr,
+    ghost tables: { specs.Tables field width partial ark mds },
+}
+
+impl Model for Poseidon {
+    ghost Value = { ℕ × ℕ };
+    ghost Poseidon = { λ field width partial ark mds domain_tag. (width, domain_tag) };
+}
+
+impl Poseidon {
+    /// A hasher of `nr_inputs` inputs, from 1 to 12, with the domain tag 0
+    pub fn new_circom(nr_inputs: usize) -> Result<Poseidon, PoseidonError>
+        ensures { result ≡ specs.circom nr_inputs 0 }
+    {
+        Poseidon::with_domain_tag_circom(nr_inputs, Fr::zero())
+    }
+
+    /// A hasher of `nr_inputs` inputs, from 1 to 12, with a domain tag as the first element of the state
+    pub fn with_domain_tag_circom(nr_inputs: usize, domain_tag: Fr) -> Result<Poseidon, PoseidonError>
+        ensures { result ≡ specs.circom nr_inputs domain_tag }
+    {
+        if nr_inputs == 0 || nr_inputs > 12 {
+            return Err(PoseidonError::InvalidWidthCircom { width: nr_inputs.wrapping_add(1), max_limit: MAX_X5_LEN });
+        }
+        let width = nr_inputs + 1;
+        let field = bn254();
+        let ark = round_constants(&field, width);
+        let mds = matrix(&field, width);
+        Ok(Poseidon { field, width, partial: PARTIAL_ROUNDS[width - 2], ark, mds, domain_tag })
+    }
+
+    /// One round: the round constants, the S-box on all elements or on the first, and the MDS matrix
+    fn round(&self, state: &[Limbs], r: usize) -> Vec<Limbs>
+        requires { length state.now ≡ self.now.0 × specs.AllBelow specs.modulus state.now × r < 8 + specs.partial_rounds self.now.0 }
+        ensures { map (value specs.modulus) result ≡ specs.round self.now.0 r (map (value specs.modulus) state.now) }
+        ensures below { length result ≡ self.now.0 × specs.AllBelow specs.modulus result }
+    {
+        let field = self.field;
+        let t = self.width;
+        let full = r < 4 || r >= 4 + self.partial;
+        let base = r * t;
+        let mut prepared: Vec<Limbs> = Vec::new();
+        let mut i: usize = 0;
+        'prepare: while i < t {
+            let y = field.add(state[i], self.ark[base + i]);
+            if full || i == 0 {
+                prepared.push(sbox(&field, y));
+            } else {
+                prepared.push(y);
+            }
+            i += 1;
+        }
+        let mut mixed: Vec<Limbs> = Vec::new();
+        let mut i: usize = 0;
+        'rows: while i < t {
+            let mut sum = field.zero();
+            let mut j: usize = 0;
+            'columns: while j < t {
+                sum = field.add(sum, field.mul(self.mds[i * t + j], prepared[j]));
+                j += 1;
+            }
+            mixed.push(sum);
+            i += 1;
+        }
+        mixed
+    }
+
+    /// The hash of `width - 1` inputs
+    pub fn hash(&mut self, inputs: &[Fr]) -> Result<Fr, PoseidonError>
+        ensures { result ≡ specs.hash self.old inputs.now }
+        ensures same { self.new ≡ self.old }
+    {
+        let t = self.width;
+        if inputs.len() != t - 1 {
+            return Err(PoseidonError::InvalidNumberOfInputs { inputs: inputs.len(), max_limit: t - 1, width: t });
+        }
+        let field = self.field;
+        let mut state: Vec<Limbs> = Vec::new();
+        state.push(self.domain_tag.form(&field));
+        let mut i: usize = 0;
+        'inputs: while i < inputs.len() {
+            state.push(inputs[i].form(&field));
+            i += 1;
+        }
+        let all = 8 + self.partial;
+        let mut r: usize = 0;
+        'permute: while r < all {
+            state = self.round(&state, r);
+            r += 1;
+        }
+        let n = field.number(state[0]);
+        Ok(Fr { n })
+    }
+
+    /// The hash of `width - 1` inputs of 32 bytes each, the highest byte first, as 32 bytes in the same order
+    pub fn hash_bytes_be(&mut self, inputs: &[&[u8]]) -> Result<[u8; 32], PoseidonError>
+        ensures { result ≡ specs.hash_bytes_be self.old (map (λ b. b.now) inputs.now) }
+        ensures same { self.new ≡ self.old }
+    {
+        self.hash_bytes(inputs, false)
+    }
+
+    /// The hash of `width - 1` inputs of 32 bytes each, the lowest byte first, as 32 bytes in the same order
+    pub fn hash_bytes_le(&mut self, inputs: &[&[u8]]) -> Result<[u8; 32], PoseidonError>
+        ensures { result ≡ specs.hash_bytes_le self.old (map (λ b. b.now) inputs.now) }
+        ensures same { self.new ≡ self.old }
+    {
+        self.hash_bytes(inputs, true)
+    }
+
+    fn hash_bytes(&mut self, inputs: &[&[u8]], le: bool) -> Result<[u8; 32], PoseidonError>
+        ensures { result ≡ specs.hash_bytes (specs.reader le) (specs.writer le) self.old (map (λ b. b.now) inputs.now) }
+        ensures same { self.new ≡ self.old }
+    {
+        let numbers = match parse(inputs, le) {
+            Ok(numbers) => numbers,
+            Err(e) => return Err(e),
+        };
+        match self.hash(&numbers) {
+            Ok(x) => Ok(write(x.n, le)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// The number that 32 bytes spell, the lowest first
+fn read_le(bytes: &[u8]) -> U256
+    requires { length bytes.now ≡ 32 }
+    ensures { result ≡ of_little_endian bytes.now }
+{
+    let mut n = U256::from_u64(0);
+    let mut i: usize = 32;
+    'bytes: while i > 0 {
+        i -= 1;
+        n = n.shift_left(8).add(U256::from_u64(bytes[i] as u64));
+    }
+    n
+}
+
+/// The 32 bytes of a number, the lowest first
+fn write_le(n: U256) -> [u8; 32]
+    ensures { result ≡ little_endian 32 n }
+{
+    let mut out = [0u8; 32];
+    let mut x = n;
+    let mut i: usize = 0;
+    'bytes: while i < 32 {
+        out[i] = x.low_byte();
+        x = x.shift_right(8);
+        i += 1;
+    }
+    out
+}
+
+/// The number that 32 bytes spell, in the order that `le` says
+fn read(bytes: &[u8], le: bool) -> U256
+    requires { length bytes.now ≡ 32 }
+    ensures { result ≡ specs.reader le bytes.now }
+{
+    if le { read_le(bytes) } else { U256::read(bytes, 0) }
+}
+
+/// The 32 bytes of a number, in the order that `le` says
+fn write(n: U256, le: bool) -> [u8; 32]
+    ensures { result ≡ specs.writer le n }
+{
+    if le { write_le(n) } else { n.to_be_bytes() }
+}
+
+/// The numbers of the inputs, after their lengths: as the crate does, it looks at every length before any number.
+fn parse(inputs: &[&[u8]], le: bool) -> Result<Vec<Fr>, PoseidonError>
+    ensures { result ≡ specs.parsed (specs.reader le) (map (λ b. b.now) inputs.now) }
+{
+    let mut k: usize = 0;
+    'lengths: while k < inputs.len() {
+        let n = inputs[k].len();
+        if n == 0 {
+            return Err(PoseidonError::EmptyInput);
+        }
+        if n != HASH_LEN {
+            return Err(PoseidonError::InvalidInputLength { len: n, modulus_bytes_len: HASH_LEN });
+        }
+        k += 1;
+    }
+    let mut numbers: Vec<Fr> = Vec::new();
+    let mut k: usize = 0;
+    'numbers: while k < inputs.len() {
+        let n = read(inputs[k], le);
+        if !n.is_below(modulus()) {
+            return Err(PoseidonError::InputLargerThanModulus);
+        }
+        numbers.push(Fr { n });
+        k += 1;
+    }
+    Ok(numbers)
+}
+
+const PARTIAL_ROUNDS: [usize; 12] = [56, 57, 56, 60, 60, 63, 64, 63, 60, 66, 60, 65];

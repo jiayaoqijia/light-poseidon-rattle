@@ -1,0 +1,90 @@
+-- Numbers of four limbs
+from RattleGenerated.Prelude use ThisTarget
+mod Limbs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+use Rattle.field.crate.needs as needs
+from Rattle.field.specs use number
+from native.Bits use
+    bit_and-two-pow-sub-one, bit_and-zero, bit_and_comm, bit_or-eq-zero_iff, bit_xor-lt-two-pow, bit_xor-zero,
+    bit_xor_cancel_left, zero-bit_and
+from native.Nat use mod-eq_of_lt, mod-lt
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub number-below : (a b c d : ℕ) → a < 2 ^ 64 → b < 2 ^ 64 → c < 2 ^ 64 → d < 2 ^ 64 → number a b c d < 2 ^ 256
+number-below a b c d p q r s = omega only (p, q, r, s)
+
+pub limbs-impl-Limbs-is_zero-returns {𝓁} : needs.limbs-impl-Limbs-is_zero-returns-goal {𝓁}
+limbs-impl-Limbs-is_zero-returns known =
+    let it = known.fields_of-self in
+    grind_qf (bit_or-eq-zero_iff (bit_or (bit_or it.w0 it.w1) it.w2) it.w3,
+      bit_or-eq-zero_iff (bit_or it.w0 it.w1) it.w2,
+      bit_or-eq-zero_iff it.w0 it.w1)
+
+pub limbs-limb-returns {𝓁} : needs.limbs-limb-returns-goal {𝓁}
+limbs-limb-returns known =
+    let n = known.args.n / 2 ^ known.args.by in
+    let masked : known.and.result ≡ n % 2 ^ 64 =
+      known.and.ensures.value ∙ ap₂ bit_and known.shift_right.ensures.value known.from_u64.ensures.value
+      ∙ bit_and-two-pow-sub-one 64 n in
+    grind_qf only (masked, known.saturating_u64.ensures.value, mod-lt n {m = 2 ^ 64} omega)
+
+pub limbs-impl-Limbs-of-returns {𝓁} : needs.limbs-impl-Limbs-of-returns-goal {𝓁}
+limbs-impl-Limbs-of-returns known =
+    omega only (known.new.ensures.value, known.limb.ensures.value, known.limb-2.ensures.value,
+      known.limb-3.ensures.value,
+      known.limb-4.ensures.value, known.bounded.ensures.value)
+
+-- ---- Masks: all bits or none, so that no branch picks a value
+
+-- A mask is 0 - b, for a b of 0 or 1.
+pub mask-is : (pick : Bool) (m : ℕ) → m ≡ (0 + 2 ^ 64 - cond pick 1 0) % 2 ^ 64 → m ≡ cond pick (2 ^ 64 - 1) 0
+mask-is true m e = e
+mask-is false m e = e
+
+-- One limb or the other.
+pub chosen-limb : (pick : Bool) (a b : ℕ) → a < 2 ^ 64 → b < 2 ^ 64
+    → bit_xor a (bit_and (cond pick (2 ^ 64 - 1) 0) (bit_xor a b)) ≡ cond pick b a
+chosen-limb true a b sa sb =
+    let small : bit_xor a b < 2 ^ 64 = bit_xor-lt-two-pow 64 a b sa sb in
+    ap (bit_xor a) (bit_and_comm (2 ^ 64 - 1) (bit_xor a b) ∙ bit_and-two-pow-sub-one 64 (bit_xor a b)
+      ∙ mod-eq_of_lt small)
+    ∙ bit_xor_cancel_left a b
+chosen-limb false a b sa sb = ap (bit_xor a) (zero-bit_and (bit_xor a b)) ∙ bit_xor-zero a
+
+pub masked-limb : (keep : Bool) (a : ℕ) → a < 2 ^ 64 → bit_and a (cond keep (2 ^ 64 - 1) 0) ≡ cond keep a 0
+masked-limb true a sa = bit_and-two-pow-sub-one 64 a ∙ mod-eq_of_lt sa
+masked-limb false a sa = bit_and-zero a
+
+numbers-chosen : (pick : Bool) (a0 a1 a2 a3 b0 b1 b2 b3 : ℕ)
+    → number (cond pick b0 a0) (cond pick b1 a1) (cond pick b2 a2) (cond pick b3 a3)
+      ≡ cond pick (number b0 b1 b2 b3) (number a0 a1 a2 a3)
+numbers-chosen true a0 a1 a2 a3 b0 b1 b2 b3 = refl
+numbers-chosen false a0 a1 a2 a3 b0 b1 b2 b3 = refl
+
+numbers-masked : (keep : Bool) (a0 a1 a2 a3 : ℕ)
+    → number (cond keep a0 0) (cond keep a1 0) (cond keep a2 0) (cond keep a3 0) ≡ cond keep (number a0 a1 a2 a3) 0
+numbers-masked true a0 a1 a2 a3 = refl
+numbers-masked false a0 a1 a2 a3 = omega only
+
+pub limbs-impl-Limbs-chosen-returns {𝓁} : needs.limbs-impl-Limbs-chosen-returns-goal {𝓁}
+limbs-impl-Limbs-chosen-returns known =
+    let a = known.fields_of-self in
+    let b = known.fields_of-other in
+    let r = known.ranges-fields_of-self in
+    let q = known.ranges-fields_of-other in
+    let pick = known.args.pick in
+    let m = mask-is pick known.wrapping_sub-mask.result known.wrapping_sub-mask.ensures.value in
+    rw (m, chosen-limb pick a.w0 b.w0 r.self-w0 q.other-w0, chosen-limb pick a.w1 b.w1 r.self-w1 q.other-w1,
+        chosen-limb pick a.w2 b.w2 r.self-w2 q.other-w2, chosen-limb pick a.w3 b.w3 r.self-w3 q.other-w3,
+        numbers-chosen pick a.w0 a.w1 a.w2 a.w3 b.w0 b.w1 b.w2 b.w3, a.is, b.is) refl
+
+pub limbs-impl-Limbs-masked-returns {𝓁} : needs.limbs-impl-Limbs-masked-returns-goal {𝓁}
+limbs-impl-Limbs-masked-returns known =
+    let a = known.fields_of-self in
+    let r = known.ranges-fields_of-self in
+    let keep = known.args.keep in
+    let m = mask-is keep known.wrapping_sub-mask.result known.wrapping_sub-mask.ensures.value in
+    rw (m, masked-limb keep a.w0 r.self-w0, masked-limb keep a.w1 r.self-w1, masked-limb keep a.w2 r.self-w2,
+        masked-limb keep a.w3 r.self-w3, numbers-masked keep a.w0 a.w1 a.w2 a.w3, a.is) refl

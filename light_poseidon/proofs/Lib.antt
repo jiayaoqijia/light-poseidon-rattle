@@ -1,0 +1,354 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Rounds
+pub mod Bytes
+pub mod Tables
+pub mod Permutation
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.field.specs use times, value
+from Rattle.light_poseidon.crate.proofs.Rounds use
+    ark-arm, below-at, below-nil, below-snoc, fifth, get_or-tabulate, length-tabulate, map-snoc, mds-arm, numbers4-drop,
+    numbers4-short, cond-off, cond-on, modulus-odd, prepared-is, push-step, sum-step, value-at
+from Rattle.field.specs use plus
+from Rattle.light_poseidon.crate.proofs.Bytes use
+    attach-done, drop-all, drop-map-next, horner, lengths-empty, lengths-ok-cons, lengths-right, lengths-wrong,
+    numbers-fail, numbers-step, unload
+from native.List use length-map, length-set
+from Rattle.field.specs.Lemmas.Montgomery use value-below
+from Rattle.light_poseidon.specs use reader, attach, lengths as input_lengths, numbers, full_rounds, partial_rounds, poseidon, rounds, AllBelow, ark, is_full, mds, mixed, modulus, prepared, sbox, tabulate, total
+from std.Bool use Bool, cond, false, true, ◌||◌
+from native.Bool use eqb
+from RattleGenerated.Prelude use inl, inr, ◌⊎◌
+from native.List use drop, elements, get_elem?, get_or, length, lengths, take
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next
+from std.List use List, [], append-nil, append_assoc, map, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+from Rattle.light_poseidon.crate.needs use
+    read_le-bytes-preserved-goal, write_le-bytes-preserved-goal, parse-returns-then-n-eq0-goal, parse-returns-then-n-ne32-goal,
+    parse-lengths-preserved-goal, parse-read-n-requires-goal, parse-returns-then-not-is_below-goal, parse-numbers-preserved-goal,
+    parse-returns-goal,
+    impl-Poseidon-hash-inputs-preserved-goal, impl-Poseidon-hash-invariant_of-result-goal, impl-Poseidon-hash-returns-goal,
+    impl-Poseidon-round-add-y-requires-goal, impl-Poseidon-round-mul-requires-goal,
+    impl-Poseidon-round-prepare-preserved-goal, impl-Poseidon-round-rows-preserved-goal,
+    impl-Poseidon-round-columns-preserved-goal, load-limbs-preserved-goal, load-returns-goal, matrix-returns-goal, round_constants-returns-goal, sbox-returns-goal
+
+from Rattle.core.crate.declarations use slice-RefSlice-Value
+
+-- An input's bytes
+abbrev strip : slice-RefSlice-Value ℕ → List ℕ
+strip b = b.now
+
+pub ruleset default_tactic = (auto)
+
+pub load-limbs-preserved {𝓁} : load-limbs-preserved-goal {𝓁}
+load-limbs-preserved known =
+    let p = known.args.field.now in
+    let inv = known.limbs.invariant in
+    let d4 = numbers4-drop known.args.table.now known.limbs.k _ _ _ _ known.element-table.is known.element-table-2.is
+      known.element-table-3.is known.element-table-4.is in
+    let ve = known.element.ensures.value ∙ ap (λ n. n % p) known.new.ensures.value in
+    ( omega only (known.k.is, known.limbs-test.is, known.len.ensures.value)
+    , grind only (lengths, known.push.ensures.value, inv.1, known.k.is)
+    , rw (known.push.ensures.value, known.k.is, map-snoc, append_assoc, ve) (rw d4 at inv.2)
+    , rw known.push.ensures.value (below-snoc p known.limbs.forms known.element.result inv.3 known.element.ensures.below) )
+
+pub load-returns {𝓁} : load-returns-goal {𝓁}
+load-returns known =
+    let inv = known.limbs.invariant in
+    let short = numbers4-short (drop known.limbs.k known.args.table.now)
+      (grind only (lengths, known.limbs-test.is, known.len.ensures.value, inv.0)) in
+    rw (short, append-nil) at inv.2
+
+pub sbox-returns {𝓁} : sbox-returns-goal {𝓁}
+sbox-returns known =
+    rw (known.mul.ensures.value, known.square-x4.ensures.value, known.square-x2.ensures.value)
+      (fifth known.args.field.now (value known.args.field.now known.args.x))
+
+pub round_constants-returns {𝓁} : round_constants-returns-goal {𝓁}
+round_constants-returns known = elim known.match-width.branch [
+    inl way ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 2 way.load.result _ way.in_2.is way.load.ensures.value refl
+  | inr (inl way) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 3 way.load-in_3.result _ way.in_3.is way.load-in_3.ensures.value refl
+  | inr (inr (inl way)) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 4 way.load-in_4.result _ way.in_4.is way.load-in_4.ensures.value refl
+  | inr (inr (inr (inl way))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 5 way.load-in_5.result _ way.in_5.is way.load-in_5.ensures.value refl
+  | inr (inr (inr (inr (inl way)))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 6 way.load-in_6.result _ way.in_6.is way.load-in_6.ensures.value refl
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 7 way.load-in_7.result _ way.in_7.is way.load-in_7.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 8 way.load-in_8.result _ way.in_8.is way.load-in_8.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 9 way.load-in_9.result _ way.in_9.is way.load-in_9.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 10 way.load-in_10.result _ way.in_10.is way.load-in_10.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 11 way.load-in_11.result _ way.in_11.is way.load-in_11.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 12 way.load-in_12.result _ way.in_12.is way.load-in_12.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ ark-arm known.args.field.now known.args.width 13 way.load-in_13.result _ way.in_13.is way.load-in_13.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (way)))))))))))) ↦ absurd (grind (known.requires.unnamed-2, way.in_default.is))
+  ]
+
+pub matrix-returns {𝓁} : matrix-returns-goal {𝓁}
+matrix-returns known = elim known.match-width.branch [
+    inl way ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 2 way.load.result _ way.in_2.is way.load.ensures.value refl
+  | inr (inl way) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 3 way.load-in_3.result _ way.in_3.is way.load-in_3.ensures.value refl
+  | inr (inr (inl way)) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 4 way.load-in_4.result _ way.in_4.is way.load-in_4.ensures.value refl
+  | inr (inr (inr (inl way))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 5 way.load-in_5.result _ way.in_5.is way.load-in_5.ensures.value refl
+  | inr (inr (inr (inr (inl way)))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 6 way.load-in_6.result _ way.in_6.is way.load-in_6.ensures.value refl
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 7 way.load-in_7.result _ way.in_7.is way.load-in_7.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 8 way.load-in_8.result _ way.in_8.is way.load-in_8.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 9 way.load-in_9.result _ way.in_9.is way.load-in_9.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 10 way.load-in_10.result _ way.in_10.is way.load-in_10.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 11 way.load-in_11.result _ way.in_11.is way.load-in_11.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 12 way.load-in_12.result _ way.in_12.is way.load-in_12.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inl way))))))))))) ↦
+      ap (map (value known.args.field.now)) way.value-is
+      ∙ mds-arm known.args.field.now known.args.width 13 way.load-in_13.result _ way.in_13.is way.load-in_13.ensures.value refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (inr (way)))))))))))) ↦ absurd (grind (known.requires.unnamed-2, way.in_default.is))
+  ]
+
+pub impl-Poseidon-round-add-y-requires {𝓁} : impl-Poseidon-round-add-y-requires-goal {𝓁}
+impl-Poseidon-round-add-y-requires known =
+    let tb = known.invariant_of-self.tables in
+    let found = rw known.deref.ensures.value at known.element-value.is in
+    ( rw tb.0 (below-at modulus known.args.state.now known.prepare.i _ known.requires.1 known.element-state.is)
+    , rw tb.0 (below-at modulus known.fields_of-self.ark _ _ tb.5 found) )
+
+pub impl-Poseidon-round-mul-requires {𝓁} : impl-Poseidon-round-mul-requires-goal {𝓁}
+impl-Poseidon-round-mul-requires known =
+    let tb = known.invariant_of-self.tables in
+    let found = rw known.deref-2.ensures.value at known.element-value.is in
+    rw tb.0 (below-at modulus known.fields_of-self.mds _ _ tb.8 found)
+
+pub impl-Poseidon-round-prepare-preserved {𝓁} : impl-Poseidon-round-prepare-preserved-goal {𝓁}
+impl-Poseidon-round-prepare-preserved known =
+    let tb = known.invariant_of-self.tables in
+    let inv = known.prepare.invariant in
+    let t = known.fields_of-self.width in
+    let r = known.args.r in
+    let i = known.prepare.i in
+    let s = map (value modulus) known.args.state.now in
+    let found = rw known.deref.ensures.value at known.element-value.is in
+    let ea : get_or s i 0 ≡ value modulus known.element-state.value =
+      value-at modulus known.args.state.now i _ known.element-state.is in
+    let at : known.base.result + i ≡ r * t + i = ap (λ n. n + i) known.base.is in
+    let ec : get_or (ark t) (r * t + i) 0 ≡ value modulus known.element-value.value =
+      ap (λ l. get_or l (r * t + i) 0) (sym tb.4) ∙ ap (λ n. get_or (map (value modulus) known.fields_of-self.ark) n 0) (sym at)
+      ∙ value-at modulus known.fields_of-self.ark _ _ found in
+    let y = rw tb.0 at known.add-y.ensures.value in
+    let spec = prepared-is t r i s _ _ ea ec in
+    let step : (x : ℕ) → value modulus x ≡ prepared t r s i → map (value modulus) (known.prepare.prepared ++ [ x ])
+        ≡ tabulate (i + 1) (prepared t r s) =
+      λ x v. push-step modulus known.prepare.prepared x i (prepared t r s) inv.5 v in
+    let small : (x : ℕ) → x < modulus → AllBelow modulus (known.prepare.prepared ++ [ x ]) =
+      λ x b. below-snoc modulus known.prepare.prepared x inv.6 b in
+    elim known.after-if-full.branch [
+      inl way ↦
+        let on : (is_full t r || eqb i 0) ≡ true =
+          elim way.after-if-full-2.branch [
+            inl w ↦ grind only (inv.3, w.if-full.is)
+          | inr w ↦ grind only (w.if-i-eq0.is)
+          ] in
+        let v : value modulus way.sbox.result ≡ prepared t r s i =
+          rw tb.0 at way.sbox.ensures.value ∙ ap (λ z. z ^ 5 % modulus) y ∙ sym (spec ∙ cond-on _ _ _ on) in
+        let pushed = way.prepared-is ∙ way.push.ensures.value in
+        ( omega only (known.i.is, known.prepare-test.is, inv.0), inv.1, inv.2, inv.3, inv.4
+        , rw (pushed, known.i.is) (step way.sbox.result v)
+        , rw pushed (small way.sbox.result (rw tb.0 at way.sbox.ensures.below))
+        , grind only (lengths, pushed, inv.7, known.i.is) )
+    | inr way ↦
+        let off : (is_full t r || eqb i 0) ≡ false = grind only (inv.3, way.if-full.is, way.if-i-eq0.is) in
+        let v : value modulus known.add-y.result ≡ prepared t r s i = y ∙ sym (spec ∙ cond-off _ _ _ off) in
+        let pushed = way.prepared-is ∙ way.push-else-i-eq0.ensures.value in
+        ( omega only (known.i.is, known.prepare-test.is, inv.0), inv.1, inv.2, inv.3, inv.4
+        , rw (pushed, known.i.is) (step known.add-y.result v)
+        , rw pushed (small known.add-y.result (rw tb.0 at known.add-y.ensures.below))
+        , grind only (lengths, pushed, inv.7, known.i.is) )
+    ]
+
+pub impl-Poseidon-round-columns-preserved {𝓁} : impl-Poseidon-round-columns-preserved-goal {𝓁}
+impl-Poseidon-round-columns-preserved known =
+    let tb = known.invariant_of-self.tables in
+    let inv = known.columns.invariant in
+    let t = known.fields_of-self.width in
+    let i = known.rows.i in
+    let j = known.columns.j in
+    let pre = inv.4 in
+    let f : ℕ → ℕ = λ k. get_or (mds t) (i * t + k) 0 * get_or (tabulate t (prepared t known.args.r (map (value modulus) known.args.state.now))) k 0 in
+    let found = rw known.deref-2.ensures.value at known.element-value.is in
+    let found-2 = rw known.deref-3.ensures.value at known.element-value-2.is in
+    let em : get_or (mds t) (i * t + j) 0 ≡ value modulus known.element-value.value =
+      ap (λ l. get_or l (i * t + j) 0) (sym tb.7) ∙ value-at modulus known.fields_of-self.mds _ _ found in
+    let ex : get_or (tabulate t (prepared t known.args.r (map (value modulus) known.args.state.now))) j 0
+        ≡ value modulus known.element-value-2.value =
+      ap (λ l. get_or l j 0) (sym pre.0) ∙ value-at modulus known.prepare.prepared _ _ found-2 in
+    let fj : f j ≡ value modulus known.element-value.value * value modulus known.element-value-2.value = ap₂ (λ a b. a * b) em ex in
+    let sum : value modulus known.add-sum.result ≡ total (j + 1) f % modulus =
+      rw (known.mul.ensures.value, tb.0) at known.add-sum.ensures.value ∙ sum-step modulus j f _ _ _ inv.8 fj in
+    ( inv.0, omega only (known.j.is, known.columns-test.is), inv.2, inv.3, inv.4, inv.5, inv.6, inv.7
+    , rw known.j.is sum, rw tb.0 at known.add-sum.ensures.below )
+
+pub impl-Poseidon-round-rows-preserved {𝓁} : impl-Poseidon-round-rows-preserved-goal {𝓁}
+impl-Poseidon-round-rows-preserved known =
+    let inv = known.columns.invariant in
+    let t = known.fields_of-self.width in
+    let pspec = tabulate t (prepared t known.args.r (map (value modulus) known.args.state.now)) in
+    let done : known.columns.j ≡ t = omega only (known.columns-test.is, inv.1) in
+    let v : value modulus known.columns.sum ≡ mixed t pspec known.rows.i = rw done at inv.8 in
+    let pushed = known.push-2.ensures.value in
+    ( omega only (known.i.is, inv.0), inv.2, inv.3, inv.4
+    , rw (pushed, known.i.is) (push-step modulus known.rows.mixed known.columns.sum known.rows.i (mixed t pspec) inv.5 v)
+    , rw pushed (below-snoc modulus known.rows.mixed known.columns.sum inv.6 inv.9)
+    , grind only (lengths, pushed, inv.7, known.i.is) )
+
+pub impl-Poseidon-hash-inputs-preserved {𝓁} : impl-Poseidon-hash-inputs-preserved-goal {𝓁}
+impl-Poseidon-hash-inputs-preserved known =
+    let inv = known.inputs.invariant in
+    let x = known.element-inputs.value in
+    let i = known.inputs.i in
+    let v : value modulus known.form-2.result ≡ x = rw inv.1 at known.form-2.ensures.value in
+    let pushed = known.push-2.ensures.value in
+    let grown : map (value modulus) (known.inputs.state ++ [ known.form-2.result ])
+        ≡ known.args.self.old.1 ∷ take (i + 1) known.args.inputs.now =
+      map-snoc (value modulus) known.inputs.state known.form-2.result ∙ ap₂ (λ a b. a ++ [ b ]) inv.3 v
+      ∙ ap (λ l. known.args.self.old.1 ∷ l) (sym (take_next known.args.inputs.now i known.element-inputs.is)) in
+    ( inv.0, inv.1, omega only (known.i.is, known.inputs-test.is, known.len-2.ensures.value)
+    , rw (pushed, known.i.is) grown
+    , rw pushed (below-snoc modulus known.inputs.state known.form-2.result inv.4 (rw inv.1 at known.form-2.ensures.below))
+    , grind only (lengths, pushed, inv.5, known.i.is) )
+
+pub impl-Poseidon-hash-invariant_of-result {𝓁} : impl-Poseidon-hash-invariant_of-result-goal {𝓁}
+impl-Poseidon-hash-invariant_of-result known =
+    let inv = known.permute.invariant in
+    record { below = rw (known.number-n.ensures.value, inv.3) (value-below modulus known.element-value.value modulus-odd) }
+
+pub impl-Poseidon-hash-returns {𝓁} : impl-Poseidon-hash-returns-goal {𝓁}
+impl-Poseidon-hash-returns known =
+    let inv = known.permute.invariant in
+    let t = known.fields_of-self.width in
+    let done : known.permute.r ≡ full_rounds + partial_rounds t = omega only (inv.0, known.permute-test.is, inv.1) in
+    let found = rw known.deref-2.ensures.value at known.element-value.is in
+    let top : get_or (rounds t (full_rounds + partial_rounds t) (known.args.self.old.1 ∷ known.args.inputs.now)) 0 0
+        ≡ value modulus known.element-value.value =
+      ap (λ l. get_or l 0 0) (sym (rw done at inv.4)) ∙ value-at modulus known.permute.state 0 _ found in
+    let n : known.number-n.result ≡ poseidon t known.args.self.old.1 known.args.inputs.now =
+      rw inv.3 at known.number-n.ensures.value ∙ sym top in
+    grind (n, inv.2, known.if-len-t.is, known.len.ensures.value)
+
+pub read_le-bytes-preserved {𝓁} : read_le-bytes-preserved-goal {𝓁}
+read_le-bytes-preserved known =
+    let inv = known.bytes.invariant in
+    let h = horner known.args.bytes.now known.bytes.i known.bytes.n known.element-bytes.value known.bytes-test.is inv.0
+      (rw known.i.is at known.element-bytes.is) (omega only known.ranges-bytes-2.value) inv.1 inv.2 in
+    ( omega only (known.i.is, inv.0, known.bytes-test.is)
+    , rw (known.add-n.ensures.value, known.shift_left.ensures.value, known.from_u64.ensures.value, known.i.is) h.0
+    , rw (known.add-n.ensures.value, known.shift_left.ensures.value, known.from_u64.ensures.value, known.i.is) h.1 )
+
+pub write_le-bytes-preserved {𝓁} : write_le-bytes-preserved-goal {𝓁}
+write_le-bytes-preserved known =
+    let inv = known.bytes.invariant in
+    ( omega only (known.i.is, known.bytes-test.is)
+    , length-set known.bytes.out known.bytes.i known.low_byte-out.result ∙ inv.1
+    , rw (known.i.is, known.shift_right-x.ensures.value)
+        (unload known.bytes.out known.bytes.i known.bytes.x known.low_byte-out.result known.bytes-test.is inv.1
+          known.low_byte-out.ensures.value ∙ inv.2) )
+
+pub parse-lengths-preserved {𝓁} : parse-lengths-preserved-goal {𝓁}
+parse-lengths-preserved known =
+    let inv = known.lengths.invariant in
+    let next = drop-map-next strip known.args.inputs.now known.lengths.k known.element-inputs.value known.element-inputs.is in
+    let right = sym known.len-n.ensures.value ∙ known.if-n-ne32.is in
+    ( omega only (known.k.is, known.lengths-test.is, known.len.ensures.value)
+    , rw known.k.is (inv.1 ∙ ap input_lengths next ∙ lengths-right (strip known.element-inputs.value) (drop (known.lengths.k + 1) (map strip known.args.inputs.now)) right) )
+
+pub parse-returns-then-n-eq0 {𝓁} : parse-returns-then-n-eq0-goal {𝓁}
+parse-returns-then-n-eq0 known =
+    let inv = known.lengths.invariant in
+    let next = drop-map-next strip known.args.inputs.now known.lengths.k known.element-inputs.value known.element-inputs.is in
+    rw (inv.1, next, lengths-empty (strip known.element-inputs.value) (drop (known.lengths.k + 1) (map strip known.args.inputs.now)) (sym known.len-n.ensures.value ∙ known.if-n-eq0.is)) refl
+
+pub parse-returns-then-n-ne32 {𝓁} : parse-returns-then-n-ne32-goal {𝓁}
+parse-returns-then-n-ne32 known =
+    let inv = known.lengths.invariant in
+    let next = drop-map-next strip known.args.inputs.now known.lengths.k known.element-inputs.value known.element-inputs.is in
+    let wrong = lengths-wrong (strip known.element-inputs.value) (drop (known.lengths.k + 1) (map strip known.args.inputs.now)) (λ z. known.if-n-eq0.is (known.len-n.ensures.value ∙ z))
+      (λ w. known.if-n-ne32.is (known.len-n.ensures.value ∙ w)) in
+    rw (inv.1, next, wrong, known.len-n.ensures.value) refl
+
+pub parse-read-n-requires {𝓁} : parse-read-n-requires-goal {𝓁}
+parse-read-n-requires known =
+    let inv = known.numbers.invariant in
+    let next = drop-map-next strip known.args.inputs.now known.numbers.k known.element-inputs.value known.element-inputs.is in
+    (lengths-ok-cons (strip known.element-inputs.value) (drop (known.numbers.k + 1) (map strip known.args.inputs.now)) (ap input_lengths (sym next) ∙ inv.1)).0
+
+pub parse-returns-then-not-is_below {𝓁} : parse-returns-then-not-is_below-goal {𝓁}
+parse-returns-then-not-is_below known =
+    let inv = known.numbers.invariant in
+    let next = drop-map-next strip known.args.inputs.now known.numbers.k known.element-inputs.value known.element-inputs.is in
+    let off = sym (rw (known.read-n.ensures.value, known.modulus.ensures.value) at known.is_below.ensures.value)
+      ∙ known.if-not-is_below.is in
+    rw (inv.3, inv.2, next, numbers-fail (reader known.args.le) known.numbers.numbers (strip known.element-inputs.value) (drop (known.numbers.k + 1) (map strip known.args.inputs.now)) off) refl
+
+pub parse-numbers-preserved {𝓁} : parse-numbers-preserved-goal {𝓁}
+parse-numbers-preserved known =
+    let inv = known.numbers.invariant in
+    let next = drop-map-next strip known.args.inputs.now known.numbers.k known.element-inputs.value known.element-inputs.is in
+    let on = sym (rw (known.read-n.ensures.value, known.modulus.ensures.value) at known.is_below.ensures.value)
+      ∙ known.if-not-is_below.is in
+    let ok = lengths-ok-cons (strip known.element-inputs.value) (drop (known.numbers.k + 1) (map strip known.args.inputs.now)) (ap input_lengths (sym next) ∙ inv.1) in
+    ( omega only (known.k.is, known.numbers-test.is, known.len-2.ensures.value, length-map known.args.inputs.now strip)
+    , rw known.k.is ok.1
+    , rw (known.push.ensures.value, known.k.is, known.read-n.ensures.value)
+        (inv.2 ∙ ap (λ l. attach known.numbers.numbers (numbers (reader known.args.le) l)) next ∙ numbers-step (reader known.args.le) known.numbers.numbers (strip known.element-inputs.value) (drop (known.numbers.k + 1) (map strip known.args.inputs.now)) on)
+    , inv.3 )
+
+pub parse-returns {𝓁} : parse-returns-goal {𝓁}
+parse-returns known =
+    let inv = known.numbers.invariant in
+    let gone = drop-all (map strip known.args.inputs.now) known.numbers.k
+      (omega only (known.numbers-test.is, known.len-2.ensures.value, length-map known.args.inputs.now strip)) in
+    rw (inv.3, inv.2, gone, attach-done) refl
+

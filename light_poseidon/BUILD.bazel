@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "light_poseidon",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//field",
+        "//word",
+        "@rattle//library/std",
+    ],
+)

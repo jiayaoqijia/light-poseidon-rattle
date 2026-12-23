@@ -1,0 +1,63 @@
+// Copyright 2026 The light-poseidon-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Hashes 1 and 2 as circomlib's Poseidon(2) does, from field elements and from bytes in both orders.
+
+#![targets("x86_64-linux")]
+
+use light_poseidon::{Fr, Poseidon};
+
+/// The hash of two field elements, with the parameters of Circom
+#[total]
+pub fn pair(a: Fr, b: Fr) -> Option<Fr>
+    ensures { result ≡ specs.pair a b }
+{
+    match Poseidon::new_circom(2) {
+        Ok(mut hasher) => match hasher.hash(&[a, b]) {
+            Ok(x) => Some(x),
+            Err(_) => None,
+        },
+        Err(_) => None,
+    }
+}
+
+/// Prints bytes as digits.
+#[unconfined]
+fn show(name: &str, bytes: &[u8]) {
+    print!("{}: ", name);
+    for byte in bytes {
+        print!("{:02x}", *byte);
+    }
+    println!();
+}
+
+#[unconfined]
+fn main() {
+    let x = pair(Fr::from_u64(1), Fr::from_u64(2)).unwrap();
+    show("hash of 1 and 2", &x.to_be_bytes());
+
+    // The same numbers as 32 bytes each, the highest byte first and then the lowest first
+    let mut one = [0u8; 32];
+    let mut two = [0u8; 32];
+    one[31] = 1;
+    two[31] = 2;
+    let mut hasher = Poseidon::new_circom(2).unwrap();
+    show("from bytes, highest first", &hasher.hash_bytes_be(&[&one[..], &two[..]]).unwrap());
+    one.reverse();
+    two.reverse();
+    show("from bytes, lowest first", &hasher.hash_bytes_le(&[&one[..], &two[..]]).unwrap());
+
+    // As in the README
+    let mut hasher = Poseidon::new_circom(2).unwrap();
+    let x = hasher.hash(&[Fr::from_u64(1), Fr::from_u64(2)]).unwrap();       // circomlib's poseidon([1, 2])
+    let mut one = [0u8; 32];
+    let mut two = [0u8; 32];
+    one[31] = 1;
+    two[31] = 2;
+    let bytes = hasher.hash_bytes_be(&[&one[..], &two[..]]).unwrap();       // the same hash, as 32 bytes
+    println!("the README's two agree: {}", x.to_be_bytes() == bytes);
+
+    // What it refuses
+    println!("13 inputs: {}", Poseidon::new_circom(13).is_err());
+    println!("an empty input: {}", hasher.hash_bytes_be(&[&[][..], &two[..]]).is_err());
+}

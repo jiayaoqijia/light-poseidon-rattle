@@ -1,0 +1,12 @@
+-- Copyright 2026 The light-poseidon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use ℕ
+from Rattle.light_poseidon.specs use hash
+from RattleGenerated.Prelude use Err, Ok
+from std.List use [], ◌∷◌
+from std.Option use Option, none, some
+
+-- The hash of a and b with 2 inputs and the domain tag 0, the spec's
+abbrev pub pair : ℕ → ℕ → Option ℕ
+pair a b = elim (hash (3, 0) (a ∷ b ∷ [])) [ Ok x ↦ some x | Err _ ↦ none ]

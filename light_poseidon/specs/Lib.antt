@@ -1,0 +1,179 @@
+-- Copyright 2026 The light-poseidon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Poseidon over the scalar field of BN254, with the parameters of Circom: the paper "Poseidon: A New Hash Function
+-- for Zero-Knowledge Proof Systems" by L. Grassi, D. Khovratovich, C. Rechberger, A. Roy and M. Schofnegger, with
+-- x^5 as the S-box, 8 full rounds and the partial rounds of its table 2 for each width t, from 2 to 13.
+--
+-- Numbers are the elements of the field, below `modulus`. A state is t of them, the domain tag first and then the
+-- inputs. A reviewer can skip `Lemmas`.
+
+pub mod Lemmas
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, little_endian, of_big_endian, of_little_endian
+from Rattle.field.specs use plus, times, value
+from Rattle.light_poseidon.types use
+    BytesToBigInt, EmptyInput, InputLargerThanModulus, InvalidInputLength, InvalidNumberOfInputs, InvalidWidthCircom,
+    PoseidonError, U64Tou8, VecToArray,
+    constants-ARK_2 as ARK_2, constants-ARK_3 as ARK_3, constants-ARK_4 as ARK_4, constants-ARK_5 as ARK_5, constants-ARK_6 as ARK_6, constants-ARK_7 as ARK_7, constants-ARK_8 as ARK_8, constants-ARK_9 as ARK_9, constants-ARK_10 as ARK_10, constants-ARK_11 as ARK_11, constants-ARK_12 as ARK_12, constants-ARK_13 as ARK_13,
+    constants-MDS_2 as MDS_2, constants-MDS_3 as MDS_3, constants-MDS_4 as MDS_4, constants-MDS_5 as MDS_5, constants-MDS_6 as MDS_6, constants-MDS_7 as MDS_7, constants-MDS_8 as MDS_8, constants-MDS_9 as MDS_9, constants-MDS_10 as MDS_10, constants-MDS_11 as MDS_11, constants-MDS_12 as MDS_12, constants-MDS_13 as MDS_13
+from RattleGenerated.Prelude use Err, Ok, Result
+from native.Bool use eqb, leb, ltb
+from native.List use get_or, length
+from std.Path use ◌≡◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+
+-- The prime: the order of the group of BN254, the field that its SNARKs compute in
+abbrev pub modulus : ℕ
+modulus = 0x30644e72e131a029b85045b68181585d2833e84879b9709143e1f593f0000001
+
+-- ---- The parameters, taken over from the crate (src/constants.rt)
+
+-- Numbers of four limbs of 64 bits, the lowest first
+abbrev pub numbers4 : List ℕ → List ℕ
+numbers4 (w0 ∷ w1 ∷ w2 ∷ w3 ∷ rest) = (w0 + 2 ^ 64 * w1 + 2 ^ 128 * w2 + 2 ^ 192 * w3) ∷ numbers4 rest
+numbers4 _ = []
+
+abbrev pub full_rounds : ℕ
+full_rounds = 8
+
+abbrev pub partials : List ℕ
+partials = [ 56, 57, 56, 60, 60, 63, 64, 63, 60, 66, 60, 65 ]
+
+abbrev pub partial_rounds : ℕ → ℕ
+partial_rounds t = get_or partials (t - 2) 0
+
+-- The tables of limbs, for widths 2 to 13
+abbrev pub arks : List (List ℕ)
+arks = [ ARK_2, ARK_3, ARK_4, ARK_5, ARK_6, ARK_7, ARK_8, ARK_9, ARK_10, ARK_11, ARK_12, ARK_13 ]
+
+abbrev pub matrices : List (List ℕ)
+matrices = [ MDS_2, MDS_3, MDS_4, MDS_5, MDS_6, MDS_7, MDS_8, MDS_9, MDS_10, MDS_11, MDS_12, MDS_13 ]
+
+-- The round constants of width t: t of them for each round, round after round
+abbrev pub ark : ℕ → List ℕ
+ark t = numbers4 (get_or arks (t - 2) [])
+
+-- The MDS matrix of width t, row after row
+abbrev pub mds : ℕ → List ℕ
+mds t = numbers4 (get_or matrices (t - 2) [])
+
+-- ---- The permutation
+
+-- f 0, f 1, ..., f (n - 1)
+abbrev pub tabulate : ℕ → (ℕ → ℕ) → List ℕ
+tabulate zero f = []
+tabulate (suc n) f = tabulate n f ++ [ f n ]
+
+-- f 0 + f 1 + ... + f (n - 1)
+abbrev pub total : ℕ → (ℕ → ℕ) → ℕ
+total zero f = 0
+total (suc n) f = total n f + f n
+
+-- The S-box
+abbrev pub sbox : ℕ → ℕ
+sbox x = x ^ 5 % modulus
+
+-- The first and the last four rounds are full, the others partial.
+abbrev pub is_full : ℕ → ℕ → Bool
+is_full t r = ltb r 4 || leb (4 + partial_rounds t) r
+
+-- Element j after the round constants of round r and the S-box: on every element in a full round, only on the
+-- first in a partial one.
+abbrev pub prepared : ℕ → ℕ → List ℕ → ℕ → ℕ
+prepared t r s j =
+    cond (is_full t r || eqb j 0)
+      (sbox (plus modulus (get_or s j 0) (get_or (ark t) (r * t + j) 0)))
+      (plus modulus (get_or s j 0) (get_or (ark t) (r * t + j) 0))
+
+-- Row i of the MDS matrix times a state
+abbrev pub mixed : ℕ → List ℕ → ℕ → ℕ
+mixed t s i = total t (λ j. get_or (mds t) (i * t + j) 0 * get_or s j 0) % modulus
+
+-- Round r: the round constants, the S-box, and the MDS matrix
+abbrev pub round : ℕ → ℕ → List ℕ → List ℕ
+round t r s = tabulate t (mixed t (tabulate t (prepared t r s)))
+
+-- The first k rounds
+abbrev pub rounds : ℕ → ℕ → List ℕ → List ℕ
+rounds t zero s = s
+rounds t (suc k) s = round t k (rounds t k s)
+
+abbrev pub permutation : ℕ → List ℕ → List ℕ
+permutation t s = rounds t (full_rounds + partial_rounds t) s
+
+-- The hash of t - 1 inputs under a domain tag: the first element of the permuted state
+abbrev pub poseidon : ℕ → ℕ → List ℕ → ℕ
+poseidon t tag inputs = get_or (permutation t (tag ∷ inputs)) 0 0
+
+-- ---- The functions, with their errors
+
+-- `new_circom` and `with_domain_tag_circom`: 1 to 12 inputs, so widths 2 to 13
+abbrev pub circom : ℕ → ℕ → Result (ℕ × ℕ) PoseidonError
+circom n tag =
+    cond (ltb 0 n && leb n 12) (Ok (n + 1, tag)) (Err (InvalidWidthCircom ((n + 1) % 2 ^ 64) 13))
+
+-- `hash` with a hasher of width t and domain tag `tag`
+abbrev pub hash : ℕ × ℕ → List ℕ → Result ℕ PoseidonError
+hash h inputs =
+    cond (eqb (length inputs) (h.0 - 1)) (Ok (poseidon h.0 h.1 inputs))
+      (Err (InvalidNumberOfInputs (length inputs) (h.0 - 1) h.0))
+
+-- The first input whose length is wrong, in order: an empty one, or one of other than 32 bytes
+abbrev pub lengths : List (List ℕ) → Result (List (List ℕ)) PoseidonError
+lengths [] = Ok []
+lengths (x ∷ xs) =
+    cond (eqb (length x) 0) (Err EmptyInput)
+      (cond (eqb (length x) 32) (lengths xs) (Err (InvalidInputLength (length x) 32)))
+
+-- The numbers that the inputs spell, read by `read`, or the first that isn't below the modulus
+abbrev pub numbers : (List ℕ → ℕ) → List (List ℕ) → Result (List ℕ) PoseidonError
+numbers read [] = Ok []
+numbers read (x ∷ xs) =
+    cond (ltb (read x) modulus)
+      (elim (numbers read xs) [ Ok ns ↦ Ok (read x ∷ ns) | Err e ↦ Err e ])
+      (Err InputLargerThanModulus)
+
+-- The lengths of all inputs first, then their numbers
+abbrev pub parsed : (List ℕ → ℕ) → List (List ℕ) → Result (List ℕ) PoseidonError
+parsed read inputs = elim (lengths inputs) [ Err e ↦ Err e | Ok _ ↦ numbers read inputs ]
+
+-- `hash_bytes_be` and `hash_bytes_le`: the inputs read as numbers, their hash, and its 32 bytes
+abbrev pub hash_bytes : (List ℕ → ℕ) → (ℕ → List ℕ) → ℕ × ℕ → List (List ℕ) → Result (List ℕ) PoseidonError
+hash_bytes read write h inputs =
+    elim (parsed read inputs) [
+      Err e ↦ Err e
+    | Ok ns ↦ elim (hash h ns) [ Err e ↦ Err e | Ok x ↦ Ok (write x) ]
+    ]
+
+abbrev pub hash_bytes_be : ℕ × ℕ → List (List ℕ) → Result (List ℕ) PoseidonError
+hash_bytes_be = hash_bytes of_big_endian (big_endian 32)
+
+abbrev pub hash_bytes_le : ℕ × ℕ → List (List ℕ) → Result (List ℕ) PoseidonError
+hash_bytes_le = hash_bytes of_little_endian (little_endian 32)
+
+-- Reading bytes, the lowest first or the highest first
+abbrev pub reader : Bool → List ℕ → ℕ
+reader le bytes = cond le (of_little_endian bytes) (of_big_endian bytes)
+
+abbrev pub writer : Bool → ℕ → List ℕ
+writer le n = cond le (little_endian 32 n) (big_endian 32 n)
+
+-- What the inputs read so far give, before those that are left
+abbrev pub attach : List ℕ → Result (List ℕ) PoseidonError → Result (List ℕ) PoseidonError
+attach vs r = elim r [ Ok ns ↦ Ok (vs ++ ns) | Err e ↦ Err e ]
+
+-- ---- What a hasher keeps
+
+-- Each number is below p.
+abbrev pub AllBelow : ℕ → List ℕ → Type 0
+AllBelow p xs = (i : ℕ) → i < length xs → get_or xs i 0 < p
+
+-- The tables of width t, in Montgomery's form for the field of `modulus`
+abbrev pub Tables : ℕ → ℕ → ℕ → List ℕ → List ℕ → Type 0
+Tables p t pr forms matrix =
+    (p ≡ modulus) × (2 ≤ t) × (t ≤ 13) × (pr ≡ partial_rounds t)
+    × (map (value modulus) forms ≡ ark t) × AllBelow modulus forms × (length forms ≡ (full_rounds + pr) * t)
+    × (map (value modulus) matrix ≡ mds t) × AllBelow modulus matrix × (length matrix ≡ t * t)

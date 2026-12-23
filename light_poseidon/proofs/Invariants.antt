@@ -1,0 +1,101 @@
+-- Copyright 2026 The light-poseidon-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps: a list made so far is the spec's list of that many, and a sum is the spec's sum of that many.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from RattleGenerated.Prelude use Ok, []
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.field.specs use value
+from Rattle.light_poseidon.crate.given use
+    impl-Poseidon-hash-given, impl-Poseidon-round-given, load-given, parse-given, read_le-given, write_le-given
+from Rattle.light_poseidon.specs use
+    AllBelow, attach, lengths, numbers, reader, full_rounds, is_full, mds, mixed, modulus, numbers4, partial_rounds, prepared, rounds, tabulate, total
+from RattleGenerated.Prelude use Bool, List
+from native.List use drop, get_or, length, take
+from std.List use map, ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- The prepared state of a round, and the facts that the loops after it keep
+abbrev pub Prepared : ℕ → ℕ → List ℕ → List ℕ → Type 0
+Prepared t r s pre = (map (value modulus) pre ≡ tabulate t (prepared t r s)) × AllBelow modulus pre × (length pre ≡ t)
+
+abbrev pub load {𝓁} : load-given {𝓁, _}
+load = record {
+  limbs = λ now.
+    (now.k ≤ length now.table.now)
+    × (length now.forms * 4 ≡ now.k)
+    × (map (value now.field.now) now.forms ++ map (λ x. x % now.field.now) (numbers4 (drop now.k now.table.now))
+       ≡ map (λ x. x % now.field.now) (numbers4 now.table.now))
+    × AllBelow now.field.now now.forms;
+  limbs-measure = λ now. length now.table - now.k;
+}
+
+abbrev pub impl-Poseidon-round {𝓁} : impl-Poseidon-round-given {𝓁, _}
+impl-Poseidon-round = record {
+  prepare = λ now.
+    (now.i ≤ now.t) × (now.t ≡ now.self.now.0) × (now.field ≡ modulus) × (now.full ≡ is_full now.t now.args.r)
+    × (now.base ≡ now.args.r * now.t)
+    × (map (value modulus) now.prepared ≡ tabulate now.i (prepared now.t now.args.r (map (value modulus) now.state.now)))
+    × AllBelow modulus now.prepared × (length now.prepared ≡ now.i);
+  prepare-measure = λ now. now.t - now.i;
+  rows = λ now.
+    (now.i ≤ now.t) × (now.t ≡ now.self.now.0) × (now.field ≡ modulus)
+    × Prepared now.t now.args.r (map (value modulus) now.state.now) now.prepared
+    × (map (value modulus) now.mixed
+       ≡ tabulate now.i (mixed now.t (tabulate now.t (prepared now.t now.args.r (map (value modulus) now.state.now)))))
+    × AllBelow modulus now.mixed × (length now.mixed ≡ now.i);
+  rows-measure = λ now. now.t - now.i;
+  columns = λ now.
+    (now.i < now.t) × (now.j ≤ now.t) × (now.t ≡ now.self.now.0) × (now.field ≡ modulus)
+    × Prepared now.t now.args.r (map (value modulus) now.state.now) now.prepared
+    × (map (value modulus) now.mixed
+       ≡ tabulate now.i (mixed now.t (tabulate now.t (prepared now.t now.args.r (map (value modulus) now.state.now)))))
+    × AllBelow modulus now.mixed × (length now.mixed ≡ now.i)
+    × (value modulus now.sum
+       ≡ total now.j (λ j. get_or (mds now.t) (now.i * now.t + j) 0
+           * get_or (tabulate now.t (prepared now.t now.args.r (map (value modulus) now.state.now))) j 0) % modulus)
+    × (now.sum < modulus);
+  columns-measure = λ now. now.t - now.j;
+}
+
+abbrev pub impl-Poseidon-hash {𝓁} : impl-Poseidon-hash-given {𝓁, _}
+impl-Poseidon-hash = record {
+  inputs = λ now.
+    (now.t ≡ now.self.old.0) × (now.field ≡ modulus) × (now.i ≤ length now.inputs.now)
+    × (map (value modulus) now.state ≡ now.self.old.1 ∷ take now.i now.inputs.now)
+    × AllBelow modulus now.state × (length now.state ≡ now.i + 1);
+  inputs-measure = λ now. length now.inputs - now.i;
+  permute = λ now.
+    (now.r ≤ now.all) × (now.all ≡ full_rounds + partial_rounds now.t) × (now.t ≡ now.self.old.0) × (now.field ≡ modulus)
+    × (map (value modulus) now.state ≡ rounds now.t now.r (now.self.old.1 ∷ now.inputs.now))
+    × AllBelow modulus now.state × (length now.state ≡ now.t);
+  permute-measure = λ now. now.all - now.r;
+}
+
+abbrev pub read_le {𝓁} : read_le-given {𝓁, _}
+read_le = record {
+  bytes = λ now. (now.i ≤ 32) × (now.n ≡ of_little_endian (drop now.i now.bytes.now)) × (now.n < 256 ^ (32 - now.i));
+  bytes-measure = λ now. now.i;
+}
+
+abbrev pub write_le {𝓁} : write_le-given {𝓁, _}
+write_le = record {
+  bytes = λ now. (now.i ≤ 32) × (length now.out ≡ 32)
+    × (take now.i now.out ++ little_endian (32 - now.i) now.x ≡ little_endian 32 now.args.n);
+  bytes-measure = λ now. 32 - now.i;
+}
+
+abbrev pub parse {𝓁} : parse-given {𝓁, _}
+parse = record {
+  lengths = λ now. (now.k ≤ length now.inputs.now)
+    × (lengths (map (λ b. b.now) now.inputs.now) ≡ lengths (drop now.k (map (λ b. b.now) now.inputs.now)));
+  lengths-measure = λ now. length now.inputs - now.k;
+  numbers = λ now. (now.k ≤ length now.inputs.now) × (lengths (drop now.k (map (λ b. b.now) now.inputs.now)) ≡ Ok [])
+    × (numbers (reader now.le) (map (λ b. b.now) now.inputs.now)
+       ≡ attach now.numbers (numbers (reader now.le) (drop now.k (map (λ b. b.now) now.inputs.now))))
+    × (lengths (map (λ b. b.now) now.inputs.now) ≡ Ok []);
+  numbers-measure = λ now. length now.inputs - now.k;
+}
